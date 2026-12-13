@@ -1,8 +1,17 @@
-from fastapi import FastAPI
+from collections import defaultdict
+from datetime import datetime
+
+from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel
 from typing import Optional
 from fastapi.middleware.cors import CORSMiddleware
+
 from app.core.supabase import supabase
+
+
+# ==========================================
+# PYDANTIC MODELS
+# ==========================================
 
 class CreatorCreate(BaseModel):
     username: str
@@ -12,13 +21,19 @@ class CreatorCreate(BaseModel):
     followers_count: int = 0
     user_id: Optional[str] = None
 
+
 class InstagramAccountCreate(BaseModel):
     creator_id: str
     instagram_user_id: Optional[str] = None
     username: str
     access_token: Optional[str] = None
     token_expires_at: Optional[str] = None
-    
+
+
+# ==========================================
+# APPLICATION CONFIGURATION
+# ==========================================
+
 app = FastAPI(
     title="InsightForge API",
     description="AI-Powered Creator Intelligence & Brand Collaboration Platform",
@@ -33,25 +48,113 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+# ==========================================
+# CONSTANTS
+# ==========================================
+
+DEFAULT_CREATOR_ID = "3ca873c3-9b57-4d16-917f-ae963a7bd6d0"
+
+
+# ==========================================
+# HELPER FUNCTIONS
+# ==========================================
+
+def fetch_creator(creator_id: str):
+
+    response = (
+        supabase.table("creator_profiles")
+        .select("*")
+        .eq("id", creator_id)
+        .limit(1)
+        .execute()
+    )
+
+    if not response.data:
+        raise HTTPException(
+            status_code=404,
+            detail="Creator profile not found."
+        )
+
+    return response.data[0]
+
+
+def fetch_creator_posts(creator_id: str):
+
+    response = (
+        supabase.table("posts")
+        .select(
+            "id,instagram_media_id,caption,media_type,"
+            "published_at,reach,impressions,likes,"
+            "comments,saves,shares"
+        )
+        .eq("creator_id", creator_id)
+        .order("published_at", desc=True)
+        .limit(1000)
+        .execute()
+    )
+
+    return response.data or []
+
+
+def safe_sum(posts, field):
+
+    return sum(
+        int(post.get(field) or 0)
+        for post in posts
+    )
+
+
+def calculate_engagement(posts):
+
+    total_interactions = sum(
+        safe_sum([post], "likes")
+        + safe_sum([post], "comments")
+        + safe_sum([post], "saves")
+        + safe_sum([post], "shares")
+        for post in posts
+    )
+
+    total_reach = safe_sum(posts, "reach")
+
+    if total_reach == 0:
+        return 0
+
+    return round(
+        (total_interactions / total_reach) * 100,
+        2
+    )
+
+
+# ==========================================
+# BASIC ROUTES
+# ==========================================
+
 @app.get("/")
 async def root():
+
     return {
         "message": "Welcome to InsightForge API",
         "status": "running",
         "version": "1.0.0"
     }
 
+
 @app.get("/api/health")
 async def health_check():
+
     return {
         "status": "healthy",
         "service": "InsightForge Backend"
     }
-    
+
+
 @app.get("/api/supabase-health")
 async def supabase_health():
+
     try:
-        response = supabase.table("brands").select("id").limit(1).execute()
+
+        supabase.table("brands").select("id").limit(1).execute()
 
         return {
             "status": "connected",
@@ -59,18 +162,25 @@ async def supabase_health():
             "message": "Database connection successful!"
         }
 
-    except Exception as e:
-        return {
-            "status": "error",
-            "message": str(e)
-        }
-        
+    except Exception:
+
+        raise HTTPException(
+            status_code=503,
+            detail="Database connection failed."
+        )
+
+
+# ==========================================
+# CREATOR ROUTES
+# ==========================================
+
 @app.get("/api/creators")
 async def get_creators():
+
     try:
+
         response = (
-            supabase
-            .table("creator_profiles")
+            supabase.table("creator_profiles")
             .select("*")
             .limit(50)
             .execute()
@@ -82,20 +192,23 @@ async def get_creators():
             "creators": response.data
         }
 
-    except Exception as e:
-        return {
-            "success": False,
-            "error": str(e)
-        }        
-        
+    except Exception as error:
+
+        raise HTTPException(
+            status_code=500,
+            detail=str(error)
+        )
+
+
 @app.post("/api/creators")
 async def create_creator(creator: CreatorCreate):
+
     try:
+
         creator_data = creator.model_dump(exclude_none=True)
 
         response = (
-            supabase
-            .table("creator_profiles")
+            supabase.table("creator_profiles")
             .insert(creator_data)
             .execute()
         )
@@ -106,20 +219,27 @@ async def create_creator(creator: CreatorCreate):
             "creator": response.data[0] if response.data else None
         }
 
-    except Exception as e:
-        return {
-            "success": False,
-            "error": str(e)
-        }
-        
+    except Exception as error:
+
+        raise HTTPException(
+            status_code=500,
+            detail=str(error)
+        )
+
+
+# ==========================================
+# INSTAGRAM ACCOUNT ROUTES
+# ==========================================
+
 @app.post("/api/instagram/connect")
 async def connect_instagram(account: InstagramAccountCreate):
+
     try:
+
         account_data = account.model_dump(exclude_none=True)
 
         response = (
-            supabase
-            .table("instagram_accounts")
+            supabase.table("instagram_accounts")
             .insert(account_data)
             .execute()
         )
@@ -130,8 +250,291 @@ async def connect_instagram(account: InstagramAccountCreate):
             "account": response.data[0] if response.data else None
         }
 
-    except Exception as e:
+    except Exception as error:
+
+        raise HTTPException(
+            status_code=500,
+            detail=str(error)
+        )
+
+
+# ==========================================
+# ANALYTICS API
+# ==========================================
+
+# ------------------------------------------
+# 1. ANALYTICS OVERVIEW
+# ------------------------------------------
+
+@app.get("/api/analytics/overview")
+async def analytics_overview(
+    creator_id: str = DEFAULT_CREATOR_ID
+):
+
+    try:
+
+        creator = fetch_creator(creator_id)
+        posts = fetch_creator_posts(creator_id)
+
+        total_reach = safe_sum(posts, "reach")
+
+        available_impressions = [
+            post["impressions"]
+            for post in posts
+            if post.get("impressions") is not None
+        ]
+
+        total_impressions = (
+            sum(available_impressions)
+            if available_impressions
+            else None
+        )
+
+        total_interactions = (
+            safe_sum(posts, "likes")
+            + safe_sum(posts, "comments")
+            + safe_sum(posts, "saves")
+            + safe_sum(posts, "shares")
+        )
+
         return {
-            "success": False,
-            "error": str(e)
+            "success": True,
+            "creator": {
+                "id": creator["id"],
+                "username": creator.get("username"),
+                "full_name": creator.get("full_name"),
+                "niche": creator.get("niche"),
+                "followers": creator.get("followers_count", 0)
+            },
+            "overview": {
+                "total_posts": len(posts),
+                "total_reach": total_reach,
+                "total_impressions": total_impressions,
+                "total_likes": safe_sum(posts, "likes"),
+                "total_comments": safe_sum(posts, "comments"),
+                "total_saves": safe_sum(posts, "saves"),
+                "total_shares": safe_sum(posts, "shares"),
+                "total_interactions": total_interactions,
+                "engagement_rate": calculate_engagement(posts)
+            }
         }
+
+    except HTTPException:
+        raise
+
+    except Exception as error:
+
+        raise HTTPException(
+            status_code=500,
+            detail=str(error)
+        )
+
+
+# ------------------------------------------
+# 2. HISTORICAL POSTS
+# ------------------------------------------
+
+@app.get("/api/analytics/posts")
+async def analytics_posts(
+    creator_id: str = DEFAULT_CREATOR_ID,
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0)
+):
+
+    try:
+
+        fetch_creator(creator_id)
+
+        response = (
+            supabase.table("posts")
+            .select("*", count="exact")
+            .eq("creator_id", creator_id)
+            .order("published_at", desc=True)
+            .range(offset, offset + limit - 1)
+            .execute()
+        )
+
+        return {
+            "success": True,
+            "total": response.count,
+            "limit": limit,
+            "offset": offset,
+            "posts": response.data
+        }
+
+    except HTTPException:
+        raise
+
+    except Exception as error:
+
+        raise HTTPException(
+            status_code=500,
+            detail=str(error)
+        )
+
+
+# ------------------------------------------
+# 3. TOP PERFORMING POSTS
+# ------------------------------------------
+
+@app.get("/api/analytics/top-posts")
+async def top_posts(
+    creator_id: str = DEFAULT_CREATOR_ID,
+    limit: int = Query(10, ge=1, le=50)
+):
+
+    try:
+
+        fetch_creator(creator_id)
+
+        posts = fetch_creator_posts(creator_id)
+
+        posts.sort(
+            key=lambda post: (
+                post.get("reach") or 0
+            ),
+            reverse=True
+        )
+
+        return {
+            "success": True,
+            "count": min(limit, len(posts)),
+            "top_posts": posts[:limit]
+        }
+
+    except HTTPException:
+        raise
+
+    except Exception as error:
+
+        raise HTTPException(
+            status_code=500,
+            detail=str(error)
+        )
+
+
+# ------------------------------------------
+# 4. MONTHLY PERFORMANCE TRENDS
+# ------------------------------------------
+
+@app.get("/api/analytics/trends")
+async def analytics_trends(
+    creator_id: str = DEFAULT_CREATOR_ID
+):
+
+    try:
+
+        fetch_creator(creator_id)
+
+        posts = fetch_creator_posts(creator_id)
+
+        monthly_data = defaultdict(
+            lambda: {
+                "posts": 0,
+                "reach": 0,
+                "likes": 0,
+                "comments": 0,
+                "saves": 0,
+                "shares": 0
+            }
+        )
+
+        for post in posts:
+
+            published_at = post.get("published_at")
+
+            if not published_at:
+                continue
+
+            month = published_at[:7]
+
+            monthly_data[month]["posts"] += 1
+
+            for metric in [
+                "reach",
+                "likes",
+                "comments",
+                "saves",
+                "shares"
+            ]:
+
+                monthly_data[month][metric] += (
+                    post.get(metric) or 0
+                )
+
+        trends = [
+            {
+                "month": month,
+                **metrics
+            }
+            for month, metrics in sorted(monthly_data.items())
+        ]
+
+        return {
+            "success": True,
+            "trends": trends
+        }
+
+    except HTTPException:
+        raise
+
+    except Exception as error:
+
+        raise HTTPException(
+            status_code=500,
+            detail=str(error)
+        )
+
+
+# ------------------------------------------
+# 5. CONTENT TYPE INSIGHTS
+# ------------------------------------------
+
+@app.get("/api/analytics/content-insights")
+async def content_insights(
+    creator_id: str = DEFAULT_CREATOR_ID
+):
+
+    try:
+
+        fetch_creator(creator_id)
+
+        posts = fetch_creator_posts(creator_id)
+
+        grouped = defaultdict(list)
+
+        for post in posts:
+
+            media_type = post.get("media_type") or "UNKNOWN"
+
+            grouped[media_type].append(post)
+
+        insights = []
+
+        for media_type, media_posts in grouped.items():
+
+            insights.append({
+                "media_type": media_type,
+                "post_count": len(media_posts),
+                "total_reach": safe_sum(media_posts, "reach"),
+                "total_likes": safe_sum(media_posts, "likes"),
+                "total_comments": safe_sum(media_posts, "comments"),
+                "total_saves": safe_sum(media_posts, "saves"),
+                "total_shares": safe_sum(media_posts, "shares"),
+                "engagement_rate": calculate_engagement(media_posts)
+            })
+
+        return {
+            "success": True,
+            "content_insights": insights
+        }
+
+    except HTTPException:
+        raise
+
+    except Exception as error:
+
+        raise HTTPException(
+            status_code=500,
+            detail=str(error)
+        )

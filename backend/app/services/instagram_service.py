@@ -54,9 +54,9 @@ class InstagramService:
             timeout=30.0
         )
 
-    # --------------------------------------
+    # ======================================
     # PRIVATE GET REQUEST
-    # --------------------------------------
+    # ======================================
 
     def _get(self, endpoint: str, params: dict = None):
 
@@ -91,9 +91,9 @@ class InstagramService:
                 f"Instagram connection failed: {error}"
             ) from error
 
-    # --------------------------------------
+    # ======================================
     # GET INSTAGRAM ACCOUNT PROFILE
-    # --------------------------------------
+    # ======================================
 
     def get_account_profile(self):
 
@@ -107,26 +107,89 @@ class InstagramService:
             }
         )
 
-    # --------------------------------------
-    # GET INSTAGRAM MEDIA / POSTS
-    # --------------------------------------
+    # ======================================
+    # GET INSTAGRAM MEDIA - SINGLE PAGE
+    # ======================================
 
-    def get_media_list(self, limit: int = 10):
+    def get_media_list(self, limit: int = 100):
 
         return self._get(
             f"/{IG_USER_ID}/media",
             {
                 "fields": (
                     "id,caption,media_type,"
-                    "media_product_type,permalink,timestamp"
+                    "media_product_type,permalink,timestamp,"
+                    "like_count,comments_count"
                 ),
-                "limit": limit
+                "limit": min(limit, 100)
             }
         )
 
-    # --------------------------------------
+    # ======================================
+    # GET ALL INSTAGRAM MEDIA - PAGINATION
+    # ======================================
+
+    def get_all_media(self, page_limit: int = 100):
+
+        all_media = []
+        after_cursor = None
+        seen_cursors = set()
+        page_count = 0
+
+        while True:
+
+            params = {
+                "fields": (
+                    "id,caption,media_type,"
+                    "media_product_type,permalink,timestamp,"
+                    "like_count,comments_count"
+                ),
+                "limit": min(page_limit, 100)
+            }
+
+            if after_cursor:
+                params["after"] = after_cursor
+
+            response = self._get(
+                f"/{IG_USER_ID}/media",
+                params
+            )
+
+            page_data = response.get("data", [])
+            all_media.extend(page_data)
+
+            page_count += 1
+
+            print(
+                f"[INFO] Retrieved page {page_count}: "
+                f"{len(page_data)} posts"
+            )
+
+            paging = response.get("paging", {})
+            cursors = paging.get("cursors", {})
+
+            next_cursor = cursors.get("after")
+
+            if not paging.get("next") or not next_cursor:
+                break
+
+            if next_cursor in seen_cursors:
+                print(
+                    "[WARNING] Repeated pagination cursor detected."
+                )
+                break
+
+            seen_cursors.add(next_cursor)
+            after_cursor = next_cursor
+
+        print(f"[SUCCESS] Total pages fetched: {page_count}")
+        print(f"[SUCCESS] Total posts retrieved: {len(all_media)}")
+
+        return all_media
+
+    # ======================================
     # GET INDIVIDUAL POST INSIGHTS
-    # --------------------------------------
+    # ======================================
 
     def get_media_insights(self, media_id: str):
 
@@ -137,9 +200,9 @@ class InstagramService:
             }
         )
 
-    # --------------------------------------
+    # ======================================
     # CLOSE HTTP CLIENT
-    # --------------------------------------
+    # ======================================
 
     def close(self):
 
