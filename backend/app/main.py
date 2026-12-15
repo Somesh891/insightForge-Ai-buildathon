@@ -8,6 +8,11 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.supabase import supabase
 
+from fastapi import HTTPException
+from app.services.ai_insights_service import AIInsightsService
+from app.services.content_intelligence_service import ContentIntelligenceService
+from app.services.brand_discovery_service import BrandDiscoveryService
+
 
 # ==========================================
 # PYDANTIC MODELS
@@ -28,6 +33,11 @@ class InstagramAccountCreate(BaseModel):
     username: str
     access_token: Optional[str] = None
     token_expires_at: Optional[str] = None
+
+
+class BrandDiscoveryRequest(BaseModel):
+    creator_id: str
+    upcoming_content: str
 
 
 # ==========================================
@@ -534,6 +544,181 @@ async def content_insights(
 
     except Exception as error:
 
+        raise HTTPException(
+            status_code=500,
+            detail=str(error)
+        )
+# ==========================================
+# BRAND DISCOVERY API
+# ==========================================
+
+# ------------------------------------------
+# 1. GET ALL BRANDS
+# ------------------------------------------
+
+@app.get("/api/brands")
+async def get_brands(
+    search: Optional[str] = Query(None),
+    industry: Optional[str] = Query(None),
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0)
+):
+
+    try:
+
+        query = (
+            supabase.table("brands")
+            .select("*", count="exact")
+        )
+
+        # Search brands by name
+        if search:
+            query = query.ilike("name", f"%{search}%")
+
+        # Filter by industry
+        if industry:
+            query = query.eq("industry", industry)
+
+        response = (
+            query
+            .order("name")
+            .range(offset, offset + limit - 1)
+            .execute()
+        )
+
+        return {
+            "success": True,
+            "total": response.count,
+            "limit": limit,
+            "offset": offset,
+            "brands": response.data or []
+        }
+
+    except Exception as error:
+
+        raise HTTPException(
+            status_code=500,
+            detail=str(error)
+        )
+
+
+# ------------------------------------------
+# 2. GET BRAND BY ID
+# ------------------------------------------
+
+@app.get("/api/brands/{brand_id}")
+async def get_brand(brand_id: str):
+
+    try:
+
+        response = (
+            supabase.table("brands")
+            .select("*")
+            .eq("id", brand_id)
+            .limit(1)
+            .execute()
+        )
+
+        if not response.data:
+
+            raise HTTPException(
+                status_code=404,
+                detail="Brand not found."
+            )
+
+        return {
+            "success": True,
+            "brand": response.data[0]
+        }
+
+    except HTTPException:
+        raise
+
+    except Exception as error:
+
+        raise HTTPException(
+            status_code=500,
+            detail=str(error)
+        )
+        
+# ==========================================
+# CONTENT INTELLIGENCE
+# ==========================================
+
+@app.get("/api/content-intelligence")
+def get_content_intelligence(creator_id: str):
+
+    try:
+        service = ContentIntelligenceService()
+
+        result = service.generate_content_intelligence(
+            creator_id=creator_id
+        )
+
+        return result
+
+    except ValueError as error:
+        raise HTTPException(
+            status_code=404,
+            detail=str(error)
+        )
+
+    except Exception as error:
+        raise HTTPException(
+            status_code=500,
+            detail=str(error)
+        )
+                
+@app.get("/api/ai/insights")
+def generate_ai_insights(creator_id: str):
+
+    try:
+
+        service = AIInsightsService()
+
+        result = service.generate_insights(creator_id)
+
+        return result
+
+    except ValueError as e:
+
+        raise HTTPException(
+            status_code=404,
+            detail=str(e)
+        )
+
+    except Exception as e:
+
+        raise HTTPException(
+            status_code=500,
+            detail=str(e)
+        )
+
+
+# ==========================================
+# AI BRAND DISCOVERY
+# ==========================================
+
+@app.post("/api/brands/discover")
+async def discover_brands(request: BrandDiscoveryRequest):
+
+    try:
+        service = BrandDiscoveryService()
+
+        result = await service.discover_brands(
+            creator_id=request.creator_id,
+            upcoming_content=request.upcoming_content
+        )
+
+        return result
+
+    except ValueError as error:
+        raise HTTPException(
+            status_code=400,
+            detail=str(error)
+        )
+
+    except Exception as error:
         raise HTTPException(
             status_code=500,
             detail=str(error)

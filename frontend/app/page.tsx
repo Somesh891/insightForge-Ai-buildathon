@@ -1,6 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 
 import {
   Activity,
@@ -165,6 +168,7 @@ function calculatePostEngagement(post: Post): number | null {
 // ==========================================
 
 export default function Dashboard() {
+  const router = useRouter();
   const [data, setData] = useState<DashboardData>({
     creator: null,
     overview: null,
@@ -174,6 +178,21 @@ export default function Dashboard() {
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [aiReport, setAiReport] = useState<{
+    creator?: string;
+    data_source?: string;
+    ai_provider?: string;
+    model?: string;
+    analytics?: {
+      total_posts?: number;
+      total_reach?: number;
+      total_interactions?: number;
+      engagement_rate?: number;
+    };
+    insights?: string;
+  } | null>(null);
 
   // ========================================
   // FETCH ANALYTICS
@@ -231,6 +250,44 @@ export default function Dashboard() {
   useEffect(() => {
     fetchDashboardData();
   }, []);
+
+  // ========================================
+  // GENERATE AI CREATOR INTELLIGENCE REPORT
+  // ========================================
+
+  async function generateAIInsights() {
+    try {
+      setAiLoading(true);
+      setAiError(null);
+
+      const response = await fetch(
+        `${API_BASE_URL}/api/ai/insights?creator_id=${CREATOR_ID}`
+      );
+
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          result.detail || "Unable to generate AI insights. Please try again."
+        );
+      }
+
+      if (!result.success || !result.insights) {
+        throw new Error("The AI service returned an incomplete report.");
+      }
+
+      setAiReport(result);
+    } catch (err) {
+      console.error("AI insights generation error:", err);
+      setAiError(
+        err instanceof Error
+          ? err.message
+          : "Something went wrong while generating AI insights."
+      );
+    } finally {
+      setAiLoading(false);
+    }
+  }
 
   // ========================================
   // LOADING STATE
@@ -358,6 +415,15 @@ export default function Dashboard() {
           {nav.map(({ label, icon: Icon }, i) => (
             <button
               key={label}
+              onClick={() => {
+                if (label === "AI Insights") {
+                  document.getElementById("ai-insights")?.scrollIntoView({ behavior: "smooth" });
+                } else if (label === "Content Intelligence") {
+                  router.push("/content-intelligence");
+                } else if (label === "Overview") {
+                  window.scrollTo({ top: 0, behavior: "smooth" });
+                }
+              }}
               className={`w-full flex items-center gap-3 px-3 py-3 rounded-lg text-sm mb-1 transition ${
                 i === 0
                   ? "bg-cyan-400/10 text-cyan-300 border border-cyan-300/10"
@@ -387,6 +453,9 @@ export default function Dashboard() {
           {businessNav.map(({ label, icon: Icon }) => (
             <button
               key={label}
+              onClick={() => {
+                if (label === "Brand Discovery") router.push("/brands");
+              }}
               className="w-full flex items-center gap-3 px-3 py-3 rounded-lg text-sm text-slate-400 hover:bg-white/[0.04] hover:text-white mb-1 transition"
             >
               <Icon size={17} />
@@ -818,6 +887,191 @@ export default function Dashboard() {
             </div>
 
           </div>
+
+          {/* ==================================
+              AI CREATOR INTELLIGENCE
+          ================================== */}
+
+          <section id="ai-insights" className="mt-8 scroll-mt-8">
+            <div className="rounded-2xl border border-cyan-300/20 bg-gradient-to-br from-[#102337] via-[#101927] to-[#101927] p-6 md:p-8">
+              <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5">
+                <div className="max-w-2xl">
+                  <div className="inline-flex items-center gap-2 rounded-full border border-cyan-300/20 bg-cyan-300/10 px-3 py-1 text-[10px] font-semibold tracking-wider text-cyan-300">
+                    <Sparkles size={13} /> POWERED BY INSIGHTFORGE AI
+                  </div>
+                  <h2 className="mt-4 text-2xl font-semibold tracking-tight">AI Creator Intelligence</h2>
+                  <p className="mt-2 text-sm leading-6 text-slate-400">
+                    Turn your synchronized Instagram performance into evidence-based insights, growth opportunities and a practical content strategy.
+                  </p>
+                  <p className="mt-2 text-xs text-slate-500">
+                    Analysis uses the posts currently synchronized in your InsightForge database.
+                  </p>
+                </div>
+
+                <button
+                  onClick={generateAIInsights}
+                  disabled={aiLoading}
+                  className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-cyan-400 px-5 py-3 text-sm font-bold text-[#07111c] transition hover:bg-cyan-300 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {aiLoading ? (
+                    <>
+                      <span className="h-4 w-4 rounded-full border-2 border-[#07111c]/30 border-t-[#07111c] animate-spin" />
+                      Generating report...
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles size={17} />
+                      {aiReport ? "Regenerate AI report" : "Generate AI report"}
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {aiError && (
+              <div className="mt-5 rounded-xl border border-red-400/20 bg-red-400/[0.06] p-4 text-sm text-red-300">
+                <p className="font-semibold">Unable to generate AI report</p>
+                <p className="mt-1 text-red-200/80">{aiError}</p>
+              </div>
+            )}
+
+            {aiLoading && !aiReport && (
+              <div className="mt-5 rounded-xl border border-white/[0.08] bg-[#101927] p-10 text-center">
+                <div className="mx-auto h-10 w-10 rounded-full border-4 border-cyan-400/20 border-t-cyan-400 animate-spin" />
+                <p className="mt-4 text-sm font-medium text-slate-200">Your creator intelligence report is being prepared</p>
+                <p className="mt-2 text-xs text-slate-500">Analyzing content performance and identifying patterns...</p>
+              </div>
+            )}
+
+            {aiReport && (
+              <div className="mt-5 space-y-5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                  <div className="rounded-xl border border-white/[0.08] bg-[#101927] p-5">
+                    <p className="text-xs text-slate-500">Posts analyzed</p>
+                    <p className="mt-3 text-2xl font-semibold">{formatNumber(aiReport.analytics?.total_posts)}</p>
+                  </div>
+                  <div className="rounded-xl border border-white/[0.08] bg-[#101927] p-5">
+                    <p className="text-xs text-slate-500">Analyzed reach</p>
+                    <p className="mt-3 text-2xl font-semibold">{formatNumber(aiReport.analytics?.total_reach)}</p>
+                  </div>
+                  <div className="rounded-xl border border-white/[0.08] bg-[#101927] p-5">
+                    <p className="text-xs text-slate-500">Total interactions</p>
+                    <p className="mt-3 text-2xl font-semibold">{formatNumber(aiReport.analytics?.total_interactions)}</p>
+                  </div>
+                  <div className="rounded-xl border border-white/[0.08] bg-[#101927] p-5">
+                    <p className="text-xs text-slate-500">Engagement rate</p>
+                    <p className="mt-3 text-2xl font-semibold text-cyan-300">{formatPercentage(aiReport.analytics?.engagement_rate ?? null)}</p>
+                  </div>
+                </div>
+
+                <div className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#101927]">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-white/[0.07] px-6 py-5">
+                    <div>
+                      <h3 className="font-semibold">Creator Intelligence Report</h3>
+                      <p className="mt-1 text-xs text-slate-500">AI-generated analysis for @{aiReport.creator || creator.username}</p>
+                    </div>
+                    <div className="text-left sm:text-right">
+                      <p className="text-xs font-medium text-cyan-300">{aiReport.ai_provider || "AI"} · {aiReport.model || "Model information unavailable"}</p>
+                      <p className="mt-1 text-[10px] text-slate-500">Source: {aiReport.data_source || "InsightForge database"}</p>
+                    </div>
+                  </div>
+                  <div className="px-6 py-7 md:px-8">
+                    <ReactMarkdown
+                      remarkPlugins={[remarkGfm]}
+                      components={{
+                        h1: ({ children }) => (
+                          <h1 className="mb-5 mt-2 text-2xl font-bold tracking-tight text-white">
+                            {children}
+                          </h1>
+                        ),
+                        h2: ({ children }) => (
+                          <h2 className="mb-4 mt-10 border-b border-white/10 pb-3 text-xl font-semibold text-cyan-300 first:mt-0">
+                            {children}
+                          </h2>
+                        ),
+                        h3: ({ children }) => (
+                          <h3 className="mb-3 mt-7 text-base font-semibold text-white">
+                            {children}
+                          </h3>
+                        ),
+                        p: ({ children }) => (
+                          <p className="mb-4 text-sm leading-7 text-slate-300">
+                            {children}
+                          </p>
+                        ),
+                        strong: ({ children }) => (
+                          <strong className="font-semibold text-white">
+                            {children}
+                          </strong>
+                        ),
+                        ul: ({ children }) => (
+                          <ul className="mb-5 list-disc space-y-2 pl-6 text-sm text-slate-300 marker:text-cyan-400">
+                            {children}
+                          </ul>
+                        ),
+                        ol: ({ children }) => (
+                          <ol className="mb-5 list-decimal space-y-3 pl-6 text-sm text-slate-300 marker:font-semibold marker:text-cyan-400">
+                            {children}
+                          </ol>
+                        ),
+                        li: ({ children }) => (
+                          <li className="pl-1 leading-7">{children}</li>
+                        ),
+                        blockquote: ({ children }) => (
+                          <blockquote className="my-5 rounded-r-lg border-l-4 border-cyan-400 bg-cyan-400/[0.06] px-5 py-4 text-slate-300">
+                            {children}
+                          </blockquote>
+                        ),
+                        table: ({ children }) => (
+                          <div className="my-6 overflow-x-auto rounded-xl border border-white/10">
+                            <table className="w-full border-collapse text-left text-sm">
+                              {children}
+                            </table>
+                          </div>
+                        ),
+                        thead: ({ children }) => (
+                          <thead className="bg-cyan-400/[0.08] text-cyan-300">
+                            {children}
+                          </thead>
+                        ),
+                        th: ({ children }) => (
+                          <th className="whitespace-nowrap border-b border-white/10 px-5 py-4 font-semibold">
+                            {children}
+                          </th>
+                        ),
+                        td: ({ children }) => (
+                          <td className="border-b border-white/[0.06] px-5 py-4 text-slate-300">
+                            {children}
+                          </td>
+                        ),
+                        hr: () => <hr className="my-8 border-white/10" />,
+                        code: ({ children }) => (
+                          <code className="rounded bg-white/[0.07] px-1.5 py-0.5 text-xs text-cyan-300">
+                            {children}
+                          </code>
+                        ),
+                      }}
+                    >
+                      {aiReport.insights || ""}
+                    </ReactMarkdown>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-cyan-300/15 bg-cyan-300/[0.035] px-5 py-4">
+                  <p className="text-xs text-slate-400">This report is based on available synchronized data. Missing Instagram metrics are not assumed to be zero.</p>
+                  <span className="text-[10px] font-semibold tracking-wider text-cyan-300">INSIGHTFORGE AI</span>
+                </div>
+              </div>
+            )}
+
+            {!aiReport && !aiLoading && !aiError && (
+              <div className="mt-5 rounded-xl border border-dashed border-white/[0.12] bg-white/[0.015] px-6 py-10 text-center">
+                <Lightbulb size={28} className="mx-auto text-cyan-300" />
+                <h3 className="mt-3 text-sm font-semibold text-slate-200">Your next content breakthrough starts here</h3>
+                <p className="mx-auto mt-2 max-w-lg text-xs leading-6 text-slate-500">Generate a report to discover which formats perform well, what your engagement signals reveal and where your next growth opportunities may be.</p>
+              </div>
+            )}
+          </section>
 
           <p className="text-center text-[10px] text-slate-700 mt-8">
             INSIGHTFORGE · CREATOR INTELLIGENCE PLATFORM
