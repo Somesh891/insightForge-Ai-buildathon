@@ -1,3 +1,10 @@
+import asyncio
+
+from contextlib import asynccontextmanager
+from app.services.audience_growth_service import (
+    audience_growth_collector,
+)
+
 from collections import defaultdict
 from datetime import datetime
 
@@ -44,10 +51,27 @@ class BrandDiscoveryRequest(BaseModel):
 # APPLICATION CONFIGURATION
 # ==========================================
 
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    collector_task = asyncio.create_task(
+        audience_growth_collector()
+    )
+
+    yield
+
+    collector_task.cancel()
+
+    try:
+        await collector_task
+    except asyncio.CancelledError:
+        pass
+
+
 app = FastAPI(
     title="InsightForge API",
     description="AI-Powered Creator Intelligence & Brand Collaboration Platform",
-    version="1.0.0"
+    version="1.0.0",
+    lifespan=lifespan
 )
 
 app.add_middleware(
@@ -717,6 +741,121 @@ async def discover_brands(request: BrandDiscoveryRequest):
             status_code=400,
             detail=str(error)
         )
+
+    except Exception as error:
+        raise HTTPException(
+            status_code=500,
+            detail=str(error)
+        )
+
+# ==========================================
+# AUDIENCE GROWTH API
+# ==========================================
+
+@app.get("/api/audience-growth")
+async def audience_growth(
+    creator_id: str = DEFAULT_CREATOR_ID
+):
+    """
+    Return complete follower history and growth analytics.
+    Fetches historical snapshots in batches of 500.
+    """
+
+    try:
+        fetch_creator(creator_id)
+
+        # Fetch all snapshots using pagination
+        snapshots = []
+        page_size = 500
+        offset = 0
+
+        while True:
+            response = (
+                supabase.table("follower_snapshots")
+                .select("follower_count,recorded_at")
+                .eq("creator_id", creator_id)
+                .order("recorded_at", desc=False)
+                .range(offset, offset + page_size - 1)
+                .execute()
+            )
+
+            batch = response.data or []
+            snapshots.extend(batch)
+
+            if len(batch) < page_size:
+                break
+
+            offset += page_size
+
+        # Handle empty history
+        if not snapshots:
+            return {
+                "success": True,
+                "has_data": False,
+                "message": "No follower history available yet.",
+                "overview": None,
+                "history": [],
+                "growth_intervals": []
+            }
+
+        # Format historical data
+        history = [
+            {
+                "followers": int(snapshot["follower_count"]),
+                "recorded_at": snapshot["recorded_at"]
+            }
+            for snapshot in snapshots
+        ]
+
+        first_count = history[0]["followers"]
+        latest_count = history[-1]["followers"]
+
+        net_growth = latest_count - first_count
+
+        growth_percentage = (
+            round((net_growth / first_count) * 100, 2)
+            if first_count > 0
+            else 0
+        )
+
+        # Calculate changes between consecutive snapshots
+        growth_intervals = []
+
+        for index in range(1, len(history)):
+            previous = history[index - 1]
+            current = history[index]
+
+            change = (
+                current["followers"] - previous["followers"]
+            )
+
+            growth_intervals.append({
+                "recorded_at": current["recorded_at"],
+                "previous_followers": previous["followers"],
+                "current_followers": current["followers"],
+                "net_change": change
+            })
+
+        return {
+            "success": True,
+            "has_data": True,
+
+            "overview": {
+                "current_followers": latest_count,
+                "starting_followers": first_count,
+                "net_growth": net_growth,
+                "growth_percentage": growth_percentage,
+                "total_snapshots": len(history),
+                "first_recorded_at": history[0]["recorded_at"],
+                "last_recorded_at": history[-1]["recorded_at"]
+            },
+
+            "history": history,
+            "growth_intervals": growth_intervals
+        }
+
+    except HTTPException:
+        raise
 
     except Exception as error:
         raise HTTPException(

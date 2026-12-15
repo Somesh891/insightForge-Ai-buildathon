@@ -101,6 +101,7 @@ const nav = [
   { label: "Content Intelligence", icon: FileText },
   { label: "Audience Growth", icon: Users },
   { label: "AI Insights", icon: Lightbulb },
+  { label: "Media Kit", icon: FileText },
 ];
 
 const businessNav = [
@@ -415,15 +416,21 @@ export default function Dashboard() {
           {nav.map(({ label, icon: Icon }, i) => (
             <button
               key={label}
-              onClick={() => {
-                if (label === "AI Insights") {
-                  document.getElementById("ai-insights")?.scrollIntoView({ behavior: "smooth" });
-                } else if (label === "Content Intelligence") {
-                  router.push("/content-intelligence");
-                } else if (label === "Overview") {
-                  window.scrollTo({ top: 0, behavior: "smooth" });
-                }
-              }}
+            onClick={() => {
+if (label === "AI Insights") {
+  document.getElementById("ai-insights")?.scrollIntoView({
+    behavior: "smooth",
+  });
+} else if (label === "Content Intelligence") {
+  router.push("/content-intelligence");
+} else if (label === "Audience Growth") {
+  router.push("/audience-growth");
+} else if (label === "Media Kit") {
+  router.push("/media-kit");
+} else if (label === "Overview") {
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+}}
               className={`w-full flex items-center gap-3 px-3 py-3 rounded-lg text-sm mb-1 transition ${
                 i === 0
                   ? "bg-cyan-400/10 text-cyan-300 border border-cyan-300/10"
